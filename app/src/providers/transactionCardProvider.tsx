@@ -20,9 +20,11 @@ import { getConnectorClient, waitForCallsStatus } from 'wagmi/actions'
 import { Modal } from '@/src/components/modal'
 import { type Status } from '@/src/components/transactionCard/IconStatus'
 import { StatusDetails } from '@/src/components/transactionCard/StatusDetails'
+import { notify } from '@/src/components/toast'
 import { StepButton } from '@/src/components/transactionCard/StepButton'
-import { chainsConfig } from '@/src/constants/config/chains'
+import { chainsConfig, getChainKey } from '@/src/constants/config/chains'
 import { ChainsValues } from '@/src/constants/config/types'
+import { ToastStates } from '@/src/constants/types'
 import {
   TransactionRevertedError,
   type TxCall,
@@ -40,7 +42,7 @@ export type TxRequest = {
   // where to find the result once a wallet that queues it (a multisig) executes it
   queuedHint: string
   // gets the last call's hash once it is sent, after the card closes
-  onDone: (hash: Hash) => void
+  onDone?: (hash: Hash) => void
 }
 
 type StepState = 'idle' | 'checking' | 'signing' | 'confirming' | 'done' | 'failed' | 'queued'
@@ -56,6 +58,8 @@ const icons: Record<StepState, Status> = {
 }
 
 const QUEUED_MESSAGE = "Not executed after 60s. Don't submit it again."
+const PENDING_MESSAGE =
+  "Not confirmed after 3 minutes. Don't submit it again: once your wallet shows it confirmed, start again."
 const NO_HASH_MESSAGE =
   "Your wallet didn't return a transaction hash. Don't submit it again: track it from your wallet instead."
 
@@ -116,7 +120,7 @@ const TransactionCardContext = createContext<((request: TxRequest) => void) | un
  * these transactions change.
  */
 export const TransactionCardProvider = ({ children }: { children: ReactNode }) => {
-  const { address, canBatch } = useWeb3Connection()
+  const { address, canBatch, getExplorerUrl } = useWeb3Connection()
   const { mutateAsync: sendCallsAsync } = useSendCalls()
   const { notifyTxMined, notifyWaitingForTxMined } = useTransactionNotification()
   const queryClient = useQueryClient()
@@ -147,14 +151,21 @@ export const TransactionCardProvider = ({ children }: { children: ReactNode }) =
           // fresh balances and allowances for the page behind the card
           queryClient.invalidateQueries({ queryKey: ['readContract'] })
         },
-        () => notifyTxMined(hash, chainId),
+        // the wait gave up (timeout, RPC error), not the transaction: it stays in pending storage
+        () =>
+          notify({
+            type: ToastStates.waiting,
+            title: 'Transaction still pending',
+            explorerUrl: getExplorerUrl(hash, getChainKey(chainId)),
+            id: hash,
+          }),
       )
       return receipt
     }
+    // also runs when the card was closed during the wallet prompt: the transaction is out anyway
     const finish = (hash: Hash) => {
-      if (!isLive()) return
-      close()
-      onDone(hash)
+      if (isLive()) close()
+      onDone?.(hash)
     }
     // sent but not trackable here: no Retry, it would send it twice
     const stop = (start: number, text: string) => {
@@ -196,6 +207,7 @@ export const TransactionCardProvider = ({ children }: { children: ReactNode }) =
         const hash = receipts?.at(-1)?.transactionHash
         if (!hash || !isHash(hash)) return stop(from, NO_HASH_MESSAGE)
         track(hash)
+        calls.slice(from).forEach(({ onSent }) => onSent?.(hash))
         return finish(hash)
       }
 
@@ -214,11 +226,14 @@ export const TransactionCardProvider = ({ children }: { children: ReactNode }) =
           ],
         })
         if (!isHash(hash)) return stop(step, NO_HASH_MESSAGE)
+        calls[step].onSent?.(hash)
         const receipt = track(hash)
         if (step === calls.length - 1) return finish(hash)
         // the next call needs this one mined, like a bridge needs its approve
         mark(step, step + 1, 'confirming')
-        const mined = await receipt
+        const mined = await receipt.catch(() => null)
+        if (!mined) return stop(step, PENDING_MESSAGE)
+        // nothing took effect, so this one keeps Retry
         if (mined.status !== 'success') throw new TransactionRevertedError(mined)
         mark(step, step + 1, 'done')
       }

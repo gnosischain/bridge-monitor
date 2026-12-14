@@ -2,7 +2,11 @@ import Image from 'next/image'
 import Link from 'next/link'
 import styled from 'styled-components'
 import useBridgeProgress from '@/src/hooks/bridge/useBridgeProgress'
-import { BlockConfirmations, TransactionLink } from '@/src/pagePartials/common/BlockConfirmations'
+import {
+  BlockConfirmations,
+  MonitorBlocksLink,
+  TransactionLink,
+} from '@/src/pagePartials/common/BlockConfirmations'
 import { ButtonFull } from '@/src/components/buttons/Button'
 import { Chains, ChainsValues } from '@/src/constants/config/types'
 import { GenericError } from '@/src/components/error/GenericError'
@@ -66,8 +70,11 @@ const StatusTitle = styled.h2`
   }
 `
 
-const TxLink = styled(TransactionLink)`
-  align-self: center;
+const Links = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--theme-common-space) / 2) calc(var(--theme-common-space) * 2);
+  justify-content: center;
 `
 
 const MessageText = styled.p`
@@ -257,7 +264,17 @@ export const BridgingStatus: React.FC = ({ ...restProps }) => {
               Bridge again
             </ButtonFull>
           )}
-          {isConfirmed && <TxLink network={initiatorChain} transactionHash={transactionHash} />}
+          {isConfirmed && (
+            <Links>
+              <TransactionLink network={initiatorChain} transactionHash={transactionHash} />
+              {/* a failed bridge already has the "Explore transaction" button */}
+              {tx && !isBridgeFailed && (
+                <MonitorBlocksLink as={Link} href={`${transactionBaseURL}/${tx.id}`}>
+                  View in Bridge Explorer →
+                </MonitorBlocksLink>
+              )}
+            </Links>
+          )}
         </InnerWrapper>
       )}
     </Wrapper>

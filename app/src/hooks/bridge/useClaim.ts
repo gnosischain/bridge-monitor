@@ -152,29 +152,25 @@ export const useClaim = (transactions: Transaction[], claimActions: ClaimActions
   const [isWorking, setIsWorking] = useState(false)
 
   // shows the withdrawals as claiming, then claimed, before the indexer catches up
-  const recordClaim = async (claimed: Transaction[], claimHash: Hash) => {
-    claimed.forEach((transaction) => claimActions.markAsClaiming(transaction))
+  const recordClaim = async (transaction: Transaction, claimHash: Hash) => {
+    claimActions.markAsClaiming(transaction)
 
     try {
       // Rejects with a TransactionRevertedError on a revert, so getting past it means the
-      // withdrawals really are completed (the card checked the earlier claims an EOA sent).
+      // withdrawal really is completed. Claims batched in one transaction share its receipt.
       const receipt = await waitForMinedReceipt(claimHash, Chains.mainnet)
-      // shortcut: an EOA sends one transaction per claim, yet all record the last one's hash until
-      // the indexer has theirs; pass every hash to `onDone` if that ever matters.
-      claimed.forEach((transaction) =>
-        claimActions.markAsClaimed(transaction, {
-          transactionHash: receipt.transactionHash,
-          // The receipt carries no block timestamp, and the client clock is close enough for a
-          // value the indexer overwrites on its next refetch.
-          timestamp: Date.now(),
-          executor: receipt.from,
-        }),
-      )
+      claimActions.markAsClaimed(transaction, {
+        transactionHash: receipt.transactionHash,
+        // The receipt carries no block timestamp, and the client clock is close enough for a
+        // value the indexer overwrites on its next refetch.
+        timestamp: Date.now(),
+        executor: receipt.from,
+      })
     } catch (e) {
       console.error('Claim failed', e)
 
       if (e instanceof TransactionRevertedError) {
-        claimed.forEach((transaction) => claimActions.clearClaim(transaction))
+        claimActions.clearClaim(transaction)
         notify({
           type: ToastStates.failed,
           explorerUrl: getExplorerUrl(e.receipt.transactionHash),
@@ -257,12 +253,13 @@ export const useClaim = (transactions: Transaction[], claimActions: ClaimActions
               unclaimed.length > 1
                 ? `Claim ${shortenAddress(unclaimed[i].transactionHash, 8, 6)}`
                 : `Claim on ${chainName}`,
+            // each claim is recorded once sent, so an EOA's later reject or revert leaves it be
+            onSent: (hash: Hash) => recordClaim(unclaimed[i], hash),
           })),
         ),
         chainId,
         title: `Claim your tokens on ${chainName}`,
         queuedHint: 'Once your wallet executes it, reload to see it claimed.',
-        onDone: (hash) => recordClaim(unclaimed, hash),
       })
     } catch (e) {
       console.error('Claim failed', e)

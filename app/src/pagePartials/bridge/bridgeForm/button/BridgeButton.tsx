@@ -11,7 +11,6 @@ import { DisabledBridgeButton } from './DisabledBridgeButton'
 import { Connect } from '@/src/components/assets/Connect'
 import { ButtonFull } from '@/src/components/buttons/Button'
 import styled from 'styled-components'
-import { SwapAndBridge } from './SwapAndBridge'
 
 const Button = styled(ButtonFull)`
   margin: 0 auto;
@@ -110,21 +109,11 @@ export const BridgeButton: React.FC<BridgeButtonProps> = ({
     )
   }
 
-  if (isUsdceGC) {
-    return (
-      <SwapAndBridge
-        amount={amount}
-        recipient={recipientAddress}
-        tokenIn={fromToken}
-        userAddress={userAddress}
-      />
-    )
-  }
-
   return (
     <TriggerBridgeButton
       amount={amount}
       fromChainId={fromChainId}
+      label={isUsdceGC ? 'Swap & Bridge' : 'Bridge'}
       receiveNativeToken={receiveNativeToken}
       recipient={recipientAddress}
       toChainId={toChainId}

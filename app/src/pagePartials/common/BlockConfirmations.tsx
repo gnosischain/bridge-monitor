@@ -112,7 +112,7 @@ const EstimatedTime = styled.span`
   color: ${({ theme: { colors } }) => colors.fog};
 `
 
-const MonitorBlocksLink = styled.a`
+export const MonitorBlocksLink = styled.a`
   align-items: center;
   color: ${({ theme: { colors } }) => colors.fog};
   cursor: pointer;

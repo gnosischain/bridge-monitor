@@ -18,12 +18,14 @@ interface TriggerBridgeButtonProps {
   amount: bigint
   recipient: string
   receiveNativeToken: boolean
+  label: string
   toToken?: Token
 }
 
 export const TriggerBridgeButton: React.FC<TriggerBridgeButtonProps> = ({
   amount,
   fromChainId,
+  label,
   receiveNativeToken,
   recipient,
   toChainId,
@@ -74,5 +76,5 @@ export const TriggerBridgeButton: React.FC<TriggerBridgeButtonProps> = ({
     })
   }
 
-  return <Button onClick={handleBridgeTx}>Bridge</Button>
+  return <Button onClick={handleBridgeTx}>{label}</Button>
 }
