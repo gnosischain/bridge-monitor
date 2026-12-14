@@ -6,13 +6,11 @@ import { isValidDomainName } from '@/src/utils/isValidDomainName'
 import { useBridgeValidations } from '@/src/hooks/bridge/useBridgeValidations'
 import { ChainsValues } from '@/src/constants/config/types'
 import { Token } from '@/types/token'
-import { ApproveButton } from './ApproveButton'
 import { TriggerBridgeButton } from './TriggerBridgeButton'
 import { DisabledBridgeButton } from './DisabledBridgeButton'
 import { Connect } from '@/src/components/assets/Connect'
 import { ButtonFull } from '@/src/components/buttons/Button'
 import styled from 'styled-components'
-import { SwapAndBridge } from './SwapAndBridge'
 
 const Button = styled(ButtonFull)`
   margin: 0 auto;
@@ -64,7 +62,6 @@ export const BridgeButton: React.FC<BridgeButtonProps> = ({
     errorMessage,
     isValidToSend: canBridge,
     needsRecipient,
-    shouldApprove,
   } = useBridgeValidations({
     fromChainId,
     toChainId,
@@ -112,34 +109,11 @@ export const BridgeButton: React.FC<BridgeButtonProps> = ({
     )
   }
 
-  if (isUsdceGC) {
-    return (
-      <SwapAndBridge
-        amount={amount}
-        recipient={recipient}
-        tokenIn={fromToken}
-        tokenOut={toToken}
-        userAddress={userAddress}
-      />
-    )
-  }
-
-  if (shouldApprove) {
-    return (
-      <ApproveButton
-        amount={amount}
-        fromChainId={fromChainId}
-        toChainId={toChainId}
-        token={fromToken}
-        userAddress={userAddress}
-      />
-    )
-  }
-
   return (
     <TriggerBridgeButton
       amount={amount}
       fromChainId={fromChainId}
+      label={isUsdceGC ? 'Swap & Bridge' : 'Bridge'}
       receiveNativeToken={receiveNativeToken}
       recipient={recipientAddress}
       toChainId={toChainId}

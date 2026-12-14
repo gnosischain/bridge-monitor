@@ -2,8 +2,9 @@ import { ChainsValues } from '@/src/constants/config/types'
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { type Abi, type Address, type Hex, encodeAbiParameters, erc20Abi } from 'viem'
 import { Token } from '@/types/token'
-import { USDC_ETHEREUM, USDCe_GNOSIS } from '@/src/constants/misc'
+import { USDC_ETHEREUM, USDC_XDAI_OLD, USDCe_GNOSIS } from '@/src/constants/misc'
 import ERC677_abi from '@/src/abis/ERC677.json'
+import TransmuterAbi from '@/src/abis/TransmuterEurc'
 import { contracts } from '@/src/constants/config/contracts'
 import { TOKEN_MODE, useTokenMode } from '@/src/hooks/bridge/useTokenMode'
 import { getBridgeCommonInfo } from '@/src/hooks/bridge/utils/getBridgeCommonInfo'
@@ -37,55 +38,38 @@ import { USDS_ADDRESS } from '@/src/constants/config/common'
 /**
  * Wraps and relays a native token from the foreign chain to the home chain (e.g. ETH -> WETH)
  * through the native-token mediator's `wrapAndRelayTokens`. The amount is sent as native value,
- * so no allowance is required. Returns a gas estimate and a function that submits the transaction.
+ * so no allowance is required.
  */
-const handleNativeTokenFromForeign = async ({
+const handleNativeTokenFromForeign = ({
   amount,
   bridgeConfig,
-  userAddress,
   walletAddress,
 }: {
   bridgeConfig: BridgeContractConfig
   amount: bigint
-  userAddress: string
   walletAddress: string
-}): Promise<{ gasLimit: bigint; calls: TxCall[] }> => {
-  const client = getPublicClient(bridgeConfig.chainId)
-  const account = userAddress as Address
+}): TxCall[] => {
   const address = bridgeConfig.address as Address
   // single-arg `wrapAndRelayTokens(address)` overload; the native token is sent as value
   const args = [walletAddress as Address] as const
 
-  const gasLimit = await client.estimateContractGas({
-    address,
-    abi: bridgeConfig.abi,
-    functionName: 'wrapAndRelayTokens',
-    args,
-    value: amount,
-    account,
-  })
-
-  return {
-    gasLimit,
-    calls: [
-      toCall({
-        address,
-        abi: bridgeConfig.abi,
-        functionName: 'wrapAndRelayTokens',
-        args,
-        value: amount,
-      }),
-    ],
-  }
+  return [
+    toCall({
+      address,
+      abi: bridgeConfig.abi,
+      functionName: 'wrapAndRelayTokens',
+      args,
+      value: amount,
+    }),
+  ]
 }
 
 /**
  * Relays the home chain's native token (xDAI) to the foreign chain through the xDAI bridge — or,
  * when the destination token is USDS, through the dedicated USDS deposit contract. The amount is
- * sent as native value, so no allowance is required. Returns a gas estimate and a function that
- * submits the transaction.
+ * sent as native value, so no allowance is required.
  */
-const handleNativeTokenFromHome = async ({
+const handleNativeTokenFromHome = ({
   amount,
   bridgeConfig,
   fromChainId,
@@ -99,10 +83,7 @@ const handleNativeTokenFromHome = async ({
   fromChainId: ChainsValues
   recipient?: string
   toTokenAddress?: string
-}): Promise<{ gasLimit: bigint; calls: TxCall[] }> => {
-  const client = getPublicClient(fromChainId)
-  const account = userAddress as Address
-
+}): TxCall[] => {
   // USDS is deposited through the dedicated USDSDeposit contract, not the xDAI bridge.
   if (toTokenAddress && isSameString(toTokenAddress, USDS_ADDRESS)) {
     const usdsDepositAddress = contracts.USDSDeposit.address[fromChainId]
@@ -114,19 +95,7 @@ const handleNativeTokenFromHome = async ({
     const abi = contracts.USDSDeposit.abi
     const args = [(recipient || userAddress) as Address] as const
 
-    const gasLimit = await client.estimateContractGas({
-      address,
-      abi,
-      functionName: 'relayTokens',
-      args,
-      value: amount,
-      account,
-    })
-
-    return {
-      gasLimit,
-      calls: [toCall({ address, abi, functionName: 'relayTokens', args, value: amount })],
-    }
+    return [toCall({ address, abi, functionName: 'relayTokens', args, value: amount })]
   }
 
   const bridgeAddress = bridgeConfig.address as Address
@@ -135,50 +104,27 @@ const handleNativeTokenFromHome = async ({
   if (recipient) {
     const args = [recipient as Address] as const
 
-    const gasLimit = await client.estimateContractGas({
-      address: bridgeAddress,
-      abi: bridgeConfig.abi,
-      functionName: 'relayTokens',
-      args,
-      value: amount,
-      account,
-    })
-
-    return {
-      gasLimit,
-      calls: [
-        toCall({
-          address: bridgeAddress,
-          abi: bridgeConfig.abi,
-          functionName: 'relayTokens',
-          args,
-          value: amount,
-        }),
-      ],
-    }
+    return [
+      toCall({
+        address: bridgeAddress,
+        abi: bridgeConfig.abi,
+        functionName: 'relayTokens',
+        args,
+        value: amount,
+      }),
+    ]
   }
 
   // Without a recipient → plain value transfer to the bridge address.
-  const gasLimit = await client.estimateGas({
-    account,
-    to: bridgeAddress,
-    value: amount,
-  })
-
-  return {
-    gasLimit,
-    calls: [{ to: bridgeAddress, value: amount }],
-  }
+  return [{ to: bridgeAddress, value: amount }]
 }
 
 /**
  * Relays an ERC20 from the foreign chain to the home chain. Covers the OmniBridge mediator
  * variants — ERC677 `transferAndCall`, dedicated-ERC20, and standard `relayTokens` — as well as
- * the native (DAI) bridge path when `isDAI` is set. Returns a gas estimate and a function that
- * submits the transaction.
+ * the native (DAI) bridge path when `isDAI` is set.
  */
-const handleERC20TokenFromForeign = async ({
-  allowance,
+const handleERC20TokenFromForeign = ({
   amount,
   bridgeConfig,
   isDAI,
@@ -190,22 +136,11 @@ const handleERC20TokenFromForeign = async ({
   bridgeConfig: BridgeContractConfig
   amount: bigint
   tokenAddress: string
-  allowance: bigint
   tokenMode: TOKEN_MODE
   recipient: string | undefined
   userAddress: string
   isDAI?: boolean
-}): Promise<{ gasLimit: bigint; calls: TxCall[] }> => {
-  // Quick fix to avoid useBridgeValidations to error when an approval is needed.
-  // If an approval is needed the gasLimit should be calculated for the approval operation and not for the bridge operation.
-  // If that does not happen the gas estimate would revert because the allowance is not enough.
-  //
-  // TODO: If an approval is needed, "gasLimit" will be set with the value the approval operation will take.
-  // But "tx" will have the bridge operation. It would be good to solve this inconsistency.
-  // And then remove the useApproval hook and call the approve using the tx function returned by this function.
-
-  const client = getPublicClient(bridgeConfig.chainId)
-  const account = userAddress as Address
+}): TxCall[] => {
   const bridgeAddress = bridgeConfig.address as Address
   const token = tokenAddress as Address
   const walletAddress = (recipient || userAddress) as Address
@@ -216,114 +151,48 @@ const handleERC20TokenFromForeign = async ({
     const receiver = (recipient ? recipient.toLowerCase() : userAddress.toLowerCase()) as Address
     const relayArgs = [receiver, amount] as const
 
-    const gasLimit =
-      amount > allowance
-        ? await client.estimateContractGas({
-            address: token,
-            abi: erc20Abi,
-            functionName: 'approve',
-            args: [bridgeAddress, amount],
-            account,
-          })
-        : await client.estimateContractGas({
-            address: bridgeAddress,
-            abi: bridgeConfig.abi,
-            functionName: 'relayTokens',
-            args: relayArgs,
-            account,
-          })
-
-    return {
-      gasLimit,
-      calls: [
-        toCall({
-          address: bridgeAddress,
-          abi: bridgeConfig.abi,
-          functionName: 'relayTokens',
-          args: relayArgs,
-        }),
-      ],
-    }
+    return [
+      toCall({
+        address: bridgeAddress,
+        abi: bridgeConfig.abi,
+        functionName: 'relayTokens',
+        args: relayArgs,
+      }),
+    ]
   }
 
   // Never use transfer in this case. Always use relayTokens (or transferAndCall for ERC677).
   // For Dedicated ERC20 (D-ERC20) the 2-arg relayTokens(address,uint256) overload is used.
-  let gasLimit: bigint
-  if (!isERC677 && amount > allowance) {
-    try {
-      gasLimit = await client.estimateContractGas({
-        address: token,
-        abi: erc20Abi,
-        functionName: 'approve',
-        args: [bridgeAddress, amount],
-        account,
-      })
-    } catch (error) {
-      console.log('error', error)
-      gasLimit = 0n
-    }
-  } else if (isERC677) {
-    gasLimit = await client.estimateContractGas({
-      address: token,
-      abi: ERC677_abi as Abi,
-      functionName: 'transferAndCall',
-      args: [bridgeAddress, amount, walletAddress],
-      account,
-    })
-  } else {
-    gasLimit = isDedicatedERC20
-      ? await client.estimateContractGas({
+  return [
+    isDedicatedERC20
+      ? toCall({
           address: bridgeAddress,
           abi: bridgeConfig.abi,
           functionName: 'relayTokens',
           args: [walletAddress, amount],
-          account,
         })
-      : await client.estimateContractGas({
-          address: bridgeAddress,
-          abi: bridgeConfig.abi,
-          functionName: 'relayTokens',
-          args: [token, walletAddress, amount],
-          account,
-        })
-  }
-
-  return {
-    gasLimit,
-    calls: [
-      isDedicatedERC20
+      : isERC677
         ? toCall({
+            address: token,
+            abi: ERC677_abi as Abi,
+            functionName: 'transferAndCall',
+            args: [bridgeAddress, amount, walletAddress],
+          })
+        : toCall({
             address: bridgeAddress,
             abi: bridgeConfig.abi,
             functionName: 'relayTokens',
-            args: [walletAddress, amount],
-          })
-        : isERC677
-          ? toCall({
-              address: token,
-              abi: ERC677_abi as Abi,
-              functionName: 'transferAndCall',
-              args: [bridgeAddress, amount, walletAddress],
-            })
-          : toCall({
-              address: bridgeAddress,
-              abi: bridgeConfig.abi,
-              functionName: 'relayTokens',
-              args: [token, walletAddress, amount],
-            }),
-    ],
-  }
+            args: [token, walletAddress, amount],
+          }),
+  ]
 }
 
 /**
  * Relays an ERC20 from the home chain to the foreign chain through the OmniBridge mediator.
- * ERC677 tokens use `transferAndCall` and skip the approval; other tokens approve the mediator
- * when the allowance is short and otherwise `relayTokens`. Returns a gas estimate and a function
- * that submits the transaction — note that when an approval is still required, that function
- * performs the approval rather than the relay.
+ * ERC677 tokens use `transferAndCall` and skip the approval; other tokens use `relayTokens`, after
+ * the approve getBridgeTx stacks when the allowance is short.
  */
-const handleERC20TokenFromHome = async ({
-  allowance,
+const handleERC20TokenFromHome = ({
   amount,
   bridgeConfig,
   receiveNativeToken,
@@ -341,11 +210,8 @@ const handleERC20TokenFromHome = async ({
   toChainId: ChainsValues
   recipient?: string
   receiveNativeToken?: boolean
-  allowance?: bigint
-}): Promise<{ gasLimit: bigint; calls: TxCall[] }> => {
+}): TxCall[] => {
   // Here we have two cases. If the token is compatible with ERC677/ERC827 we should use transferAndCall method and avoid the approve step.
-  const client = getPublicClient(bridgeConfig.chainId)
-  const account = userAddress as Address
   const bridgeAddress = bridgeConfig.address as Address
   const token = tokenAddress as Address
   const isERC677 = tokenMode === 'ERC677'
@@ -364,226 +230,107 @@ const handleERC20TokenFromHome = async ({
 
   if (isERC677) {
     const args = [bridgeAddress, amount, bytesData] as const
-    return {
-      gasLimit: await client.estimateContractGas({
-        address: token,
-        abi: ERC677_abi as Abi,
-        functionName: 'transferAndCall',
-        args,
-        account,
-      }),
-      calls: [
-        toCall({ address: token, abi: ERC677_abi as Abi, functionName: 'transferAndCall', args }),
-      ],
-    }
+    return [
+      toCall({ address: token, abi: ERC677_abi as Abi, functionName: 'transferAndCall', args }),
+    ]
   }
 
   if (isDedicatedERC20) {
     const args = [walletAddress, amount] as const
-    return {
-      gasLimit: await client.estimateContractGas({
+    return [
+      toCall({
         address: bridgeAddress,
         abi: bridgeConfig.abi,
         functionName: 'relayTokens',
         args,
-        account,
       }),
-      calls: [
-        toCall({
-          address: bridgeAddress,
-          abi: bridgeConfig.abi,
-          functionName: 'relayTokens',
-          args,
-        }),
-      ],
-    }
-  }
-
-  // ERC20 — when the allowance is insufficient the returned call IS the approve (this home
-  // handler differs from the foreign ones, whose tx always performs the bridge send).
-  if (allowance && amount > allowance) {
-    const args = [bridgeAddress, amount] as const
-    return {
-      gasLimit: await client.estimateContractGas({
-        address: token,
-        abi: erc20Abi,
-        functionName: 'approve',
-        args,
-        account,
-      }),
-      calls: [toCall({ address: token, abi: erc20Abi, functionName: 'approve', args })],
-    }
+    ]
   }
 
   const relayArgs = [token, (recipient || walletAddress) as Address, amount] as const
-  return {
-    gasLimit: await client.estimateContractGas({
+  return [
+    toCall({
       address: bridgeAddress,
       abi: bridgeConfig.abi,
       functionName: 'relayTokens',
       args: relayArgs,
-      account,
     }),
-    calls: [
-      toCall({
-        address: bridgeAddress,
-        abi: bridgeConfig.abi,
-        functionName: 'relayTokens',
-        args: relayArgs,
-      }),
-    ],
-  }
+  ]
 }
 
 /**
- * Bridges USDC.e from the home chain to the transmuter through the OmniBridge mediator's
- * `relayTokensAndCall`, with the final recipient encoded in the call data. Approves the mediator
- * first when the allowance is short. Returns a gas estimate and a function that submits the
- * transaction.
+ * USDC.e goes to Ethereum as the bridged USDC the transmuter swaps it for: the transmuter's
+ * `withdraw`, then that USDC's ERC677 `transferAndCall` to the OmniBridge, which needs no approve.
+ * `bridgeConfig` is the bridged USDC's.
  */
-const handleUsdceFromHome = async ({
-  allowance,
+const handleUsdceFromHome = ({
   amount,
   bridgeConfig,
   recipient,
-  tokenAddress,
-  tokenMode,
+  tokenSymbol,
   userAddress,
 }: {
   bridgeConfig: BridgeContractConfig
   amount: bigint
-  tokenAddress: string
-  allowance: bigint
-  tokenMode: TOKEN_MODE
   recipient: string | undefined
+  tokenSymbol: string
   userAddress: string
-}): Promise<{ gasLimit: bigint; calls: TxCall[] }> => {
-  // Quick fix to avoid useBridgeValidations to error when an approval is needed.
-  // If an approval is needed the gasLimit should be calculated for the approval operation and not for the bridge operation.
-  // If that does not happen the gas estimate would revert because the allowance is not enough.
-  //
-  // TODO: If an approval is needed, "gasLimit" will be set with the value the approval operation will take.
-  // But "tx" will have the bridge operation. It would be good to solve this inconsistency.
-  // And then remove the useApproval hook and call the approve using the tx function returned by this function.
-
-  const client = getPublicClient(bridgeConfig.chainId)
-  const account = userAddress as Address
-  const bridgeAddress = bridgeConfig.address as Address
-  const token = tokenAddress as Address
-  const walletAddress = recipient || userAddress
-  const isERC677 = tokenMode === 'ERC677'
-
-  const bytesData = encodeAbiParameters([{ type: 'address' }], [walletAddress as Address])
-  const relayArgs = [token, TRANSMUTER_ADDRESS as Address, amount, bytesData] as const
-
-  const gasLimit =
-    !isERC677 && amount > allowance
-      ? await client.estimateContractGas({
-          address: token,
-          abi: erc20Abi,
-          functionName: 'approve',
-          args: [bridgeAddress, amount],
-          account,
-        })
-      : await client.estimateContractGas({
-          address: bridgeAddress,
-          abi: bridgeConfig.abi,
-          functionName: 'relayTokensAndCall',
-          args: relayArgs,
-          account,
-        })
-
-  return {
-    gasLimit,
-    calls: [
-      toCall({
-        address: bridgeAddress,
-        abi: bridgeConfig.abi,
-        functionName: 'relayTokensAndCall',
-        args: relayArgs,
-      }),
-    ],
-  }
-}
+}): TxCall[] => [
+  {
+    ...toCall({
+      address: TRANSMUTER_ADDRESS,
+      abi: TransmuterAbi,
+      functionName: 'withdraw',
+      args: [amount],
+    }),
+    label: `Swap ${tokenSymbol} to USDC`,
+  },
+  toCall({
+    address: USDC_XDAI_OLD,
+    abi: ERC677_abi as Abi,
+    functionName: 'transferAndCall',
+    args: [bridgeConfig.address as Address, amount, recipient || userAddress],
+  }),
+]
 
 /**
  * Bridges USDC from the foreign chain to the transmuter through the OmniBridge mediator's
- * `relayTokensAndCall`, with the final recipient encoded in the call data. Approves the mediator
- * first when the allowance is short. Returns a gas estimate and a function that submits the
- * transaction.
+ * `relayTokensAndCall`, with the final recipient encoded in the call data.
  */
-const handleUsdcFromForeign = async ({
-  allowance,
+const handleUsdcFromForeign = ({
   amount,
   bridgeConfig,
   recipient,
   tokenAddress,
-  tokenMode,
   userAddress,
 }: {
   bridgeConfig: BridgeContractConfig
   amount: bigint
   tokenAddress: string
-  allowance: bigint
-  tokenMode: TOKEN_MODE
   recipient: string | undefined
   userAddress: string
-}): Promise<{ gasLimit: bigint; calls: TxCall[] }> => {
-  // Quick fix to avoid useBridgeValidations to error when an approval is needed.
-  // If an approval is needed the gasLimit should be calculated for the approval operation and not for the bridge operation.
-  // If that does not happen the gas estimate would revert because the allowance is not enough.
-  //
-  // TODO: If an approval is needed, "gasLimit" will be set with the value the approval operation will take.
-  // But "tx" will have the bridge operation. It would be good to solve this inconsistency.
-  // And then remove the useApproval hook and call the approve using the tx function returned by this function.
-
-  const client = getPublicClient(bridgeConfig.chainId)
-  const account = userAddress as Address
+}): TxCall[] => {
   const bridgeAddress = bridgeConfig.address as Address
   const token = tokenAddress as Address
   const walletAddress = recipient || userAddress
-  const isERC677 = tokenMode === 'ERC677'
 
   const bytesData = encodeAbiParameters([{ type: 'address' }], [walletAddress as Address])
   const relayArgs = [token, TRANSMUTER_ADDRESS as Address, amount, bytesData] as const
 
-  const gasLimit =
-    !isERC677 && amount > allowance
-      ? await client.estimateContractGas({
-          address: token,
-          abi: erc20Abi,
-          functionName: 'approve',
-          args: [bridgeAddress, amount],
-          account,
-        })
-      : await client.estimateContractGas({
-          address: bridgeAddress,
-          abi: bridgeConfig.abi,
-          functionName: 'relayTokensAndCall',
-          args: relayArgs,
-          account,
-        })
-
-  return {
-    gasLimit,
-    calls: [
-      toCall({
-        address: bridgeAddress,
-        abi: bridgeConfig.abi,
-        functionName: 'relayTokensAndCall',
-        args: relayArgs,
-      }),
-    ],
-  }
+  return [
+    toCall({
+      address: bridgeAddress,
+      abi: bridgeConfig.abi,
+      functionName: 'relayTokensAndCall',
+      args: relayArgs,
+    }),
+  ]
 }
 
 /**
- * Relays DAI or USDS from the foreign chain through the BridgeRouter's `relayTokens`. Approves the
- * router first when the allowance is short. Returns a gas estimate and a function that submits the
- * transaction.
+ * Relays DAI or USDS from the foreign chain through the BridgeRouter's `relayTokens`.
  */
-const handleUsdsOrDaiFromForeign = async ({
-  allowance,
+const handleUsdsOrDaiFromForeign = ({
   amount,
   bridgeConfig,
   recipient,
@@ -593,58 +340,63 @@ const handleUsdsOrDaiFromForeign = async ({
   bridgeConfig: BridgeContractConfig
   amount: bigint
   tokenAddress: string
-  allowance: bigint
   recipient: string | undefined
   userAddress: string
-}): Promise<{ gasLimit: bigint; calls: TxCall[] }> => {
-  const client = getPublicClient(bridgeConfig.chainId)
-  const account = userAddress as Address
+}): TxCall[] => {
   const bridgeAddress = bridgeConfig.address as Address
   const receiver = (recipient ? recipient.toLowerCase() : userAddress.toLowerCase()) as Address
   const relayArgs = [tokenAddress as Address, receiver, amount] as const
 
-  // With insufficient allowance the relayTokens estimate would revert (the bridge pulls the
-  // token), so gas is estimated for the approval instead — the button routes through the approve
-  // step first, and the allowance is part of the query key, so the estimate is redone against the
-  // fresh one before the bridge send.
-  const gasLimit =
-    amount > allowance
-      ? await client.estimateContractGas({
-          address: tokenAddress as Address,
-          abi: erc20Abi,
-          functionName: 'approve',
-          args: [bridgeAddress, amount],
-          account,
-        })
-      : await client.estimateContractGas({
-          address: bridgeAddress,
-          abi: bridgeConfig.abi,
-          functionName: 'relayTokens',
-          args: relayArgs,
-          account,
-        })
-
-  return {
-    gasLimit,
-    calls: [
-      toCall({
-        address: bridgeAddress,
-        abi: bridgeConfig.abi,
-        functionName: 'relayTokens',
-        args: relayArgs,
-      }),
-    ],
-  }
+  return [
+    toCall({
+      address: bridgeAddress,
+      abi: bridgeConfig.abi,
+      functionName: 'relayTokens',
+      args: relayArgs,
+    }),
+  ]
 }
 
-// A gas estimate for the bridge transaction plus the call(s) that perform it. `calls` is `null`
-// when there is nothing to send (zero amount or no connected account). The send layer
-// (`useTransaction`) dispatches these via EOA `sendTransaction` or smart-account `sendCalls`.
+// A gas estimate for the bridge transaction plus the calls that perform it, the approve first when
+// one is needed. `calls` is `null` when there is nothing to send (zero amount or no connected
+// account). The transaction card sends them (`useTransactionCard`).
 type BridgeTxInfo = {
   gasLimit: bigint
   gasPrice: bigint
   calls: TxCall[] | null
 }
+
+/**
+ * Gas for every call one click sends. A bridge reverts until the approve (or swap) before it has
+ * run, so a stack is simulated in order (`eth_simulateV1`) instead of estimated call by call. 0n
+ * when the approve fails, which the preview explains; any other failing call is caught by the
+ * card's check on send.
+ */
+const estimateStackGas = async (
+  chainId: ChainsValues,
+  account: Address,
+  approval: TxCall[],
+  bridge: TxCall[],
+) => {
+  const client = getPublicClient(chainId)
+  const calls = [...approval, ...bridge].map(({ data, to, value }) => ({ data, to, value }))
+  if (calls.length === 1) return client.estimateGas({ account, ...calls[0] })
+
+  const simulation = await client.simulateCalls({ account, calls }).catch((e) => {
+    console.error(e)
+    return null
+  })
+  // a node without eth_simulateV1 gets the first call's gas, as before calls were stacked
+  if (!simulation) return client.estimateGas({ account, ...calls[0] })
+  if (approval.length && simulation.results[0].status === 'failure') return 0n
+  return simulation.results.reduce((total, { gasUsed }) => total + gasUsed, 0n)
+}
+
+// The transmuter pulls USDC.e to swap it before the bridge; the bridge pulls any other token.
+const getSpender = (fromChainId: ChainsValues, toChainId: ChainsValues, tokenAddress: string) =>
+  isSameString(tokenAddress, USDCe_GNOSIS)
+    ? TRANSMUTER_ADDRESS
+    : getBridgeContractConfig(fromChainId, toChainId, tokenAddress).address
 
 export const getBridgeTx = async ({
   account,
@@ -657,6 +409,7 @@ export const getBridgeTx = async ({
   toTokenAddress,
   tokenAddress,
   tokenMode,
+  tokenSymbol,
 }: {
   account: string
   amount: bigint
@@ -665,6 +418,7 @@ export const getBridgeTx = async ({
   toChainId: ChainsValues
   tokenAddress: string
   tokenMode: TOKEN_MODE
+  tokenSymbol: string
   receiveNativeToken?: boolean
   recipient?: string
   toTokenAddress?: string
@@ -689,39 +443,34 @@ export const getBridgeTx = async ({
   const isDaiEth = isSameString(tokenAddress, chainsConfig[1].bridge.DAI)
 
   const gasPrice = await getPublicClient(fromChainId).getGasPrice()
-  const { calls, gasLimit } =
+  const calls =
     isUsdsEth || isDaiEth
-      ? await handleUsdsOrDaiFromForeign({
+      ? handleUsdsOrDaiFromForeign({
           bridgeConfig: getBridgeContractConfig(fromChainId, toChainId, tokenAddress),
           amount,
           tokenAddress,
           userAddress: account,
           recipient,
-          allowance,
         })
       : isUsdceGnosis
-        ? await handleUsdceFromHome({
-            bridgeConfig: getBridgeContractConfig(fromChainId, toChainId, tokenAddress),
+        ? handleUsdceFromHome({
+            bridgeConfig: getBridgeContractConfig(fromChainId, toChainId, USDC_XDAI_OLD),
             amount,
-            tokenAddress,
+            tokenSymbol,
             userAddress: account,
             recipient,
-            allowance,
-            tokenMode,
           })
         : isUsdcEth
-          ? await handleUsdcFromForeign({
+          ? handleUsdcFromForeign({
               bridgeConfig: getBridgeContractConfig(fromChainId, toChainId, tokenAddress),
               amount,
               tokenAddress,
-              allowance,
-              tokenMode,
               recipient,
               userAddress: account,
             })
           : isNativeToken
             ? isFromHome
-              ? await handleNativeTokenFromHome({
+              ? handleNativeTokenFromHome({
                   bridgeConfig: getBridgeContractConfig(fromChainId, toChainId, tokenAddress),
                   amount,
                   recipient,
@@ -729,14 +478,13 @@ export const getBridgeTx = async ({
                   userAddress: account,
                   toTokenAddress,
                 })
-              : await handleNativeTokenFromForeign({
+              : handleNativeTokenFromForeign({
                   bridgeConfig: getBridgeContractConfig(fromChainId, toChainId, tokenAddress),
                   amount,
-                  userAddress: account,
                   walletAddress: recipient || account,
                 })
             : isFromHome
-              ? await handleERC20TokenFromHome({
+              ? handleERC20TokenFromHome({
                   bridgeConfig: getBridgeContractConfig(fromChainId, toChainId, tokenAddress),
                   amount,
                   tokenAddress,
@@ -745,23 +493,43 @@ export const getBridgeTx = async ({
                   userAddress: account,
                   recipient,
                   receiveNativeToken,
-                  allowance,
                 })
-              : await handleERC20TokenFromForeign({
+              : handleERC20TokenFromForeign({
                   bridgeConfig: getBridgeContractConfig(fromChainId, toChainId, tokenAddress),
                   amount,
                   tokenAddress,
-                  allowance,
                   tokenMode,
                   recipient,
                   userAddress: account,
                   isDAI: isNativeBridge, // use nativeBridge for DAI
                 })
 
+  // the spender pulls the token, so a short allowance is approved first, in the same stack
+  const approval =
+    tokenMode !== 'ERC677' && amount > allowance
+      ? [
+          {
+            ...toCall({
+              address: tokenAddress as Address,
+              abi: erc20Abi,
+              functionName: 'approve',
+              args: [getSpender(fromChainId, toChainId, tokenAddress) as Address, amount],
+            }),
+            label: `Approve ${tokenSymbol}`,
+          },
+        ]
+      : []
+
+  const stack = [
+    ...approval,
+    // a handler's own label (USDC.e's swap) wins over the default
+    ...calls.map((call) => ({ label: `Bridge to ${chainsConfig[toChainId].name}`, ...call })),
+  ]
+
   return {
-    gasLimit,
+    gasLimit: await estimateStackGas(fromChainId, account as Address, approval, calls),
     gasPrice,
-    calls,
+    calls: stack,
   }
 }
 
@@ -787,10 +555,14 @@ export const useBridgeTransactionInfo = ({
   const { isWalletConnected, walletChainId } = useWeb3Connection()
   const isReady = isWalletConnected && walletChainId === fromChainId
 
-  const { data: tokenMode } = useTokenMode(fromChainId, toChainId, token)
+  const { data: tokenMode, isLoading: isLoadingTokenMode } = useTokenMode(
+    fromChainId,
+    toChainId,
+    token,
+  )
   const { data: userBalancesData } = useUserTokenBalances({
     userAddress: userAddress,
-    allowanceAddress: getBridgeContractConfig(fromChainId, toChainId, token.address).address,
+    allowanceAddress: getSpender(fromChainId, toChainId, token.address),
     chainId: fromChainId,
     tokenAddress: token.address,
   })
@@ -812,8 +584,9 @@ export const useBridgeTransactionInfo = ({
       tokenMode,
       receiveNativeToken,
     ],
+    // an ERC677 token reads as ERC20 until its mode loads, which would stack a needless approve
     queryFn:
-      isReady && allowance !== undefined
+      isReady && allowance !== undefined && !isLoadingTokenMode
         ? () =>
             getBridgeTx({
               account: userAddress,
@@ -823,6 +596,7 @@ export const useBridgeTransactionInfo = ({
               tokenAddress: token.address,
               recipient,
               tokenMode,
+              tokenSymbol: token.symbol,
               receiveNativeToken,
               allowance,
               toTokenAddress,

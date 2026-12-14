@@ -7,7 +7,6 @@ import { SendToDifferentWallet } from '@/src/pagePartials/bridge/bridgeForm/Send
 import { SkeletonLoading } from '@/src/components/loading/SkeletonLoading'
 import { Eyebrow } from '@/src/components/text/Eyebrow'
 import { Tooltip } from '@/src/components/tooltip'
-import { IconCheck } from '@/src/components/assets/IconCheck'
 import { useSameSafe } from '@/src/hooks/bridge/useSameSafe'
 import { getNetworkConfig } from '@/src/constants/config/chains'
 import { ChainsValues } from '@/src/constants/config/types'
@@ -23,14 +22,6 @@ const ToggleRow = styled.div`
   display: flex;
   flex-wrap: wrap;
   gap: var(--theme-common-space);
-`
-
-const SameSafe = styled.span`
-  align-items: center;
-  color: ${({ theme: { colors } }) => colors.fog};
-  display: flex;
-  font-size: 1.3rem;
-  gap: 6px;
 `
 
 const RecipientAddressWrapper = styled(motion.div)`
@@ -73,7 +64,7 @@ export const RecipientAddress: React.FC<{
   recipient: string
   toChainId: ChainsValues
 }> = ({ fromChainId, onChange, recipient, toChainId }) => {
-  const walletSafe = useSameSafe(fromChainId, toChainId)
+  const walletSafe = useSameSafe(fromChainId)
   const isRequired = walletSafe === 'notSameSafe'
   const toChainName = getNetworkConfig(toChainId).name
 
@@ -106,11 +97,6 @@ export const RecipientAddress: React.FC<{
         <>
           {!isRequired && (
             <ToggleRow>
-              {walletSafe === 'sameSafe' && !recipient && (
-                <SameSafe>
-                  <IconCheck /> Same Safe on {toChainName}
-                </SameSafe>
-              )}
               <SendToDifferentWallet
                 isOpen={isDifferentWalletOpen}
                 onClick={() =>
@@ -126,7 +112,7 @@ export const RecipientAddress: React.FC<{
                   Recipient address
                   {isRequired && (
                     <Tooltip
-                      content={`Your wallet isn't the same Safe on ${toChainName}. Enter an address you control there.`}
+                      content={`A contract wallet's address on ${toChainName} may belong to someone else. Enter an address you control there.`}
                     />
                   )}
                 </RecipientAddressHeader>
