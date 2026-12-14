@@ -1,4 +1,4 @@
-import { ReactNode, createContext, useContext, useRef, useState } from 'react'
+import { ReactNode, createContext, useContext, useEffect, useRef, useState } from 'react'
 
 import { useQueryClient } from '@tanstack/react-query'
 import styled from 'styled-components'
@@ -62,6 +62,7 @@ const PENDING_MESSAGE =
   "Not confirmed after 3 minutes. Don't submit it again: once your wallet shows it confirmed, start again."
 const NO_HASH_MESSAGE =
   "Your wallet didn't return a transaction hash. Don't submit it again: track it from your wallet instead."
+const NO_STATUS_MESSAGE = "Your wallet didn't say whether it ran. Don't submit it again."
 
 const Steps = styled.div`
   display: flex;
@@ -129,11 +130,20 @@ export const TransactionCardProvider = ({ children }: { children: ReactNode }) =
   const [message, setMessage] = useState('')
   // cleared on close, so a running stack stops after its pending wallet request
   const sending = useRef<TxRequest | null>(null)
+  // set until a stack settles, even once its card is closed: its wallet request may still be open
+  const running = useRef(false)
 
   const close = () => {
     sending.current = null
     setRequest(null)
   }
+
+  // the calls were built for the account that opened the card (receiver, allowance), so Retry must
+  // not send them from another
+  useEffect(() => {
+    sending.current = null
+    setRequest(null)
+  }, [address])
 
   const run = async (req: TxRequest, from: number) => {
     const { calls, chainId, onDone, queuedHint } = req
@@ -175,6 +185,7 @@ export const TransactionCardProvider = ({ children }: { children: ReactNode }) =
 
     let step = from
     setMessage('')
+    running.current = true
     try {
       // a revert shows here, before any wallet opens, rather than as a wallet warning
       mark(from, from + 1, 'checking')
@@ -201,8 +212,17 @@ export const TransactionCardProvider = ({ children }: { children: ReactNode }) =
           forceAtomic: calls.length - from > 1,
         })
         mark(from, calls.length, 'confirming')
-        // a multisig can take hours, so past 60s the card says so instead
-        const { receipts, status } = await waitForCallsStatus(wagmiConfig, { id, timeout: 60_000 })
+        // a multisig can take hours, so past 60s the card says so instead. The batch is out by now:
+        // an error reading its status must not offer Retry, which would send it again
+        const result = await waitForCallsStatus(wagmiConfig, { id, timeout: 60_000 }).catch((e) => {
+          console.error(e)
+          const text =
+            e instanceof WaitForCallsStatusTimeoutError ? QUEUED_MESSAGE : NO_STATUS_MESSAGE
+          stop(from, `${text} ${queuedHint}`)
+          return null
+        })
+        if (!result) return
+        const { receipts, status } = result
         if (status !== 'success') throw new Error('The transaction failed in your wallet.')
         const hash = receipts?.at(-1)?.transactionHash
         if (!hash || !isHash(hash)) return stop(from, NO_HASH_MESSAGE)
@@ -239,15 +259,24 @@ export const TransactionCardProvider = ({ children }: { children: ReactNode }) =
       }
     } catch (e) {
       console.error(e)
-      if (e instanceof WaitForCallsStatusTimeoutError) {
-        return stop(from, `${QUEUED_MESSAGE} ${queuedHint}`)
-      }
       mark(step, canBatch ? calls.length : step + 1, 'failed')
       if (isLive()) setMessage(errorMessage(e, chainsConfig[chainId].name))
+    } finally {
+      running.current = false
     }
   }
 
   const send = (req: TxRequest) => {
+    // a stack started now would queue behind the open request, and confirming both sends twice
+    if (running.current) {
+      notify({
+        type: ToastStates.failed,
+        title: 'Not sent',
+        message: 'Your previous transaction is still in progress: check your wallet.',
+        id: 'transaction-card-running',
+      })
+      return
+    }
     sending.current = req
     setRequest(req)
     setStates(req.calls.map(() => 'idle'))

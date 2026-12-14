@@ -21,7 +21,7 @@ import {
 } from '@/src/lib/web3/transactions'
 import { useTransactionCard } from '@/src/providers/transactionCardProvider'
 import { useWeb3Connection } from '@/src/providers/web3ConnectionProvider'
-import { shortenAddress } from '@/src/utils/tools'
+import { isSameString, shortenAddress } from '@/src/utils/tools'
 import { Transaction } from '@/src/utils/transactions'
 
 const ETHEREUM_BLOCK_TIME = 12_000
@@ -106,13 +106,14 @@ const getClaimTx = async (
       Chains.gnosis,
     ).catch(() => null)
 
-    const [userRequestForSignatureEvent] = initialTx
+    // one transaction can send several messages: this withdrawal's is the one with its id
+    const userRequestForSignatureEvent = initialTx
       ? parseEventLogs({
           abi: contracts.AMB.abi,
           logs: initialTx.logs,
           eventName: 'UserRequestForSignature',
-        })
-      : []
+        }).find(({ args }) => isSameString(args.messageId, transaction.id))
+      : undefined
 
     if (!userRequestForSignatureEvent) {
       throw new Error('Unable to build claim tx. Log for UserRequestForSignatures not found')
