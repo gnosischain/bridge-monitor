@@ -30,7 +30,7 @@ export const useBridgeValidations = ({
   toToken: Token | undefined
   recipient?: string
 }) => {
-  const walletSafe = useSameSafe(fromChainId, toChainId)
+  const walletSafe = useSameSafe(fromChainId)
   const { data: bridgeLimits, isLoading } = useBridgeLimits(
     fromChainId,
     toChainId,
@@ -162,7 +162,6 @@ export const useBridgeValidations = ({
 
   return {
     errorMessage,
-    shouldApprove: tokenMode !== 'ERC677' && amount > 0n && approvalNeeded,
     isValidToSend,
     needsRecipient,
     isValidAmount,

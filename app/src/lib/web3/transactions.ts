@@ -17,9 +17,17 @@ import { wagmiConfig } from '@/src/providers/wagmi'
 /**
  * A single low-level call — the common shape both an EOA `sendTransaction` and a smart-account
  * `sendCalls` (EIP-5792) can dispatch. Producers build these instead of pre-baked `writeContract`
- * thunks so the send layer (see `useTransaction`) can choose the right path per wallet.
+ * thunks so the send layer (`TransactionCardProvider`) can choose the right path per wallet. `label` is
+ * the step name the transaction card shows. `onSent` gets the hash of the transaction that carries
+ * this call (a batch's calls share one) as soon as it is sent, even if a later call fails.
  */
-export type TxCall = { to: Address; data?: Hex; value?: bigint }
+export type TxCall = {
+  to: Address
+  data?: Hex
+  value?: bigint
+  label?: string
+  onSent?: (hash: Hash) => void
+}
 
 /**
  * Encodes a contract write into a `TxCall`. The `writeContract`-style `{ address, abi, functionName,
