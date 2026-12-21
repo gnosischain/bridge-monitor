@@ -133,6 +133,14 @@ AMBHome.AffirmationCompleted.handler(async ({ event, context }) => {
     }
   }
 
+  // Same as the Foreign RelayedMessage handler: a missing Transaction means the message was bridged
+  // before the Ethereum start block, and recording its execution would list it as new bridging.
+  const tx = await context.Transaction.get(messageId);
+  if (!tx) {
+    context.log.info(`AMB Home: AffirmationCompleted - message ${messageId} predates the start block, execution not indexed, tx hash: ${transactionHash}`);
+    return;
+  }
+
   const executionId = `${messageId}-${executorId ?? "unknown"}`;
   const execution = {
     id: executionId,
@@ -144,42 +152,17 @@ AMBHome.AffirmationCompleted.handler(async ({ event, context }) => {
   };
   context.TransactionExecution.set(execution);
 
-  const tx = await context.Transaction.get(messageId);
-  if (!tx) {
-    const newTx = {
-      id: messageId,
-      messageId,
-      nonce: messageId,
-      transactionHash,
-      timestamp: BigInt(timestamp),
-      bridgeType: BridgeTypeEnum.AMB,
-      transactionStatus: status ? TransactionStatusEnum.COMPLETED : TransactionStatusEnum.ERROR,
-      execution_id: executionId,
-
-      initiatorNetwork: CHAIN.FOREIGN.ID,
-      initiator: transfer?.sender?.toLowerCase(),
-      initiatorToken: transfer?.token,
-      initiatorAmount: transfer.amount,
-
-      receiverNetwork: CHAIN.HOME.ID,
-      receiver: transfer?.recipient?.toLowerCase(),
-      receiverToken: transfer?.token,
-      receiverAmount: transfer.amount,
-    };
-    context.Transaction.set(newTx);
-  } else {
-    const updated = {
-      ...tx,
-      transactionStatus: status ? TransactionStatusEnum.COMPLETED : TransactionStatusEnum.ERROR,
-      execution_id: executionId,
-      receiver: transfer?.recipient?.toLowerCase() ?? tx.receiver?.toLowerCase(),
-      receiverToken: transfer?.token ?? tx.receiverToken,
-      receiverAmount: transfer.amount ?? tx.receiverAmount,
-      initiator: tx.initiator ?? transfer?.sender?.toLowerCase(),
-      initiatorToken: tx.initiatorToken ?? transfer?.token,
-      initiatorAmount: tx.initiatorAmount ?? transfer.amount,
-      nonce: tx.nonce ?? messageId,
-    };
-    context.Transaction.set(updated);
-  }
+  const updated = {
+    ...tx,
+    transactionStatus: status ? TransactionStatusEnum.COMPLETED : TransactionStatusEnum.ERROR,
+    execution_id: executionId,
+    receiver: transfer?.recipient?.toLowerCase() ?? tx.receiver?.toLowerCase(),
+    receiverToken: transfer?.token ?? tx.receiverToken,
+    receiverAmount: transfer.amount ?? tx.receiverAmount,
+    initiator: tx.initiator ?? transfer?.sender?.toLowerCase(),
+    initiatorToken: tx.initiatorToken ?? transfer?.token,
+    initiatorAmount: tx.initiatorAmount ?? transfer.amount,
+    nonce: tx.nonce ?? messageId,
+  };
+  context.Transaction.set(updated);
 });
