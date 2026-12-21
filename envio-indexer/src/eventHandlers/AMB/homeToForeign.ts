@@ -168,6 +168,17 @@ AMBForeign.RelayedMessage.handler(async ({ event, context }) => {
     }
   }
 
+  // Chains are processed in timestamp order (`unordered_multichain_mode: false`), so a message
+  // bridged since the Gnosis start block has its Transaction by the time it is claimed. A missing
+  // one was bridged before that block, and its claim is all the indexer sees of it: recording it
+  // would list a transfer with no initiator, hashed and dated by its claim, as new bridging.
+  // XDAI's RelayedMessage skips these claims the same way.
+  const tx = await context.Transaction.get(messageId);
+  if (!tx) {
+    context.log.info(`AMB Foreign: RelayedMessage - message ${messageId} predates the start block, claim not indexed, tx hash: ${transactionHash}`);
+    return;
+  }
+
   const executionId = `${messageId}-${executorId ?? "unknown"}`;
   const execution = {
     id: executionId,
@@ -179,42 +190,17 @@ AMBForeign.RelayedMessage.handler(async ({ event, context }) => {
   };
   context.TransactionExecution.set(execution);
 
-  const tx = await context.Transaction.get(messageId);
-  if (!tx) {
-    const newTx = {
-      id: messageId,
-      messageId,
-      nonce: messageId,
-      transactionHash,
-      timestamp: BigInt(timestamp),
-      bridgeType: BridgeTypeEnum.AMB,
-      transactionStatus: status ? TransactionStatusEnum.COMPLETED : TransactionStatusEnum.ERROR,
-      execution_id: executionId,
-
-      initiatorNetwork: CHAIN.HOME.ID,
-      initiator: transfer.sender?.toLowerCase(),
-      initiatorToken: transfer.token,
-      initiatorAmount: transfer.amount,
-
-      receiverNetwork: CHAIN.FOREIGN.ID,
-      receiver: transfer.recipient?.toLowerCase(),
-      receiverToken: transfer.token,
-      receiverAmount: transfer.amount,
-    };
-    context.Transaction.set(newTx);
-  } else {
-    const updated = {
-      ...tx,
-      transactionStatus: status ? TransactionStatusEnum.COMPLETED : TransactionStatusEnum.ERROR,
-      execution_id: executionId,
-      receiver: transfer.recipient?.toLowerCase() ?? tx.receiver?.toLowerCase(),
-      receiverToken: transfer.token ?? tx.receiverToken,
-      receiverAmount: transfer.amount ?? tx.receiverAmount,
-      initiator: tx.initiator?.toLowerCase() ?? transfer.sender?.toLowerCase(),
-      initiatorToken: tx.initiatorToken ?? transfer.token,
-      initiatorAmount: tx.initiatorAmount ?? transfer.amount,
-      nonce: tx.nonce ?? messageId,
-    };
-    context.Transaction.set(updated);
-  }
+  const updated = {
+    ...tx,
+    transactionStatus: status ? TransactionStatusEnum.COMPLETED : TransactionStatusEnum.ERROR,
+    execution_id: executionId,
+    receiver: transfer.recipient?.toLowerCase() ?? tx.receiver?.toLowerCase(),
+    receiverToken: transfer.token ?? tx.receiverToken,
+    receiverAmount: transfer.amount ?? tx.receiverAmount,
+    initiator: tx.initiator?.toLowerCase() ?? transfer.sender?.toLowerCase(),
+    initiatorToken: tx.initiatorToken ?? transfer.token,
+    initiatorAmount: tx.initiatorAmount ?? transfer.amount,
+    nonce: tx.nonce ?? messageId,
+  };
+  context.Transaction.set(updated);
 });
